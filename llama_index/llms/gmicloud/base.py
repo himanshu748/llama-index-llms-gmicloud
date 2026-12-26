@@ -81,9 +81,13 @@ def warn_if_reasoning_only(response: Any) -> None:
     """
     text = _response_text(response)
     _, reasoning, finish_reason = _raw_message_fields(response)
-    if text or not reasoning:
+    if text or not reasoning or finish_reason == "tool_calls":
         return
     reasoning_len = len(reasoning) if isinstance(reasoning, str) else 0
+    _log_reasoning_only(finish_reason, reasoning_len)
+
+
+def _log_reasoning_only(finish_reason: str | None, reasoning_len: int) -> None:
     logger.warning(
         "GMI Cloud returned empty content with reasoning_content present "
         "(finish_reason=%s, reasoning_chars=%s). Some models spend max_tokens "
@@ -93,6 +97,41 @@ def warn_if_reasoning_only(response: Any) -> None:
         reasoning_len,
         DEFAULT_MAX_TOKENS,
     )
+
+
+class _StreamReasoningCheck:
+    """
+    Apply the reasoning-only warning to a streamed response.
+
+    Stream chunks carry reasoning and finish_reason in separate deltas, so both
+    are collected across the whole stream.
+    """
+
+    def __init__(self) -> None:
+        self.last: Any = None
+        self.reasoning_len = 0
+        self.finish_reason: str | None = None
+
+    def add(self, response: Any) -> None:
+        self.last = response
+        choices = getattr(response.raw, "choices", None)
+        if not choices:
+            return
+        delta = getattr(choices[0], "delta", None)
+        reasoning = getattr(delta, "reasoning_content", None) or getattr(
+            delta, "reasoning", None
+        )
+        if isinstance(reasoning, str):
+            self.reasoning_len += len(reasoning)
+        self.finish_reason = choices[0].finish_reason or self.finish_reason
+
+    def warn(self) -> None:
+        if (
+            self.reasoning_len
+            and not _response_text(self.last)
+            and self.finish_reason != "tool_calls"
+        ):
+            _log_reasoning_only(self.finish_reason, self.reasoning_len)
 
 
 class GMICloud(OpenAILike):
@@ -163,14 +202,13 @@ class GMICloud(OpenAILike):
         self, prompt: str, formatted: bool = False, **kwargs: Any
     ) -> CompletionResponseGen:
         def gen() -> CompletionResponseGen:
-            last: CompletionResponse | None = None
+            check = _StreamReasoningCheck()
             for chunk in super(GMICloud, self).stream_complete(
                 prompt, formatted=formatted, **kwargs
             ):
-                last = chunk
+                check.add(chunk)
                 yield chunk
-            if last is not None:
-                warn_if_reasoning_only(last)
+            check.warn()
 
         return gen()
 
@@ -178,12 +216,11 @@ class GMICloud(OpenAILike):
         self, messages: Sequence[ChatMessage], **kwargs: Any
     ) -> ChatResponseGen:
         def gen() -> ChatResponseGen:
-            last: ChatResponse | None = None
+            check = _StreamReasoningCheck()
             for chunk in super(GMICloud, self).stream_chat(messages, **kwargs):
-                last = chunk
+                check.add(chunk)
                 yield chunk
-            if last is not None:
-                warn_if_reasoning_only(last)
+            check.warn()
 
         return gen()
 
@@ -205,15 +242,14 @@ class GMICloud(OpenAILike):
         self, prompt: str, formatted: bool = False, **kwargs: Any
     ) -> CompletionResponseAsyncGen:
         async def gen() -> CompletionResponseAsyncGen:
-            last: CompletionResponse | None = None
+            check = _StreamReasoningCheck()
             stream = await super(GMICloud, self).astream_complete(
                 prompt, formatted=formatted, **kwargs
             )
             async for chunk in stream:
-                last = chunk
+                check.add(chunk)
                 yield chunk
-            if last is not None:
-                warn_if_reasoning_only(last)
+            check.warn()
 
         return gen()
 
@@ -221,12 +257,11 @@ class GMICloud(OpenAILike):
         self, messages: Sequence[ChatMessage], **kwargs: Any
     ) -> ChatResponseAsyncGen:
         async def gen() -> ChatResponseAsyncGen:
-            last: ChatResponse | None = None
+            check = _StreamReasoningCheck()
             stream = await super(GMICloud, self).astream_chat(messages, **kwargs)
             async for chunk in stream:
-                last = chunk
+                check.add(chunk)
                 yield chunk
-            if last is not None:
-                warn_if_reasoning_only(last)
+            check.warn()
 
         return gen()

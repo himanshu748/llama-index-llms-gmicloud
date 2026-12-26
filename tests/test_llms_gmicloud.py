@@ -101,6 +101,13 @@ def test_no_warning_when_content_present(caplog: pytest.LogCaptureFixture) -> No
     assert caplog.text == ""
 
 
+def test_no_warning_on_tool_call(caplog: pytest.LogCaptureFixture) -> None:
+    response = _completion_response("", "call the tool", "tool_calls")
+    with caplog.at_level(logging.WARNING, logger="llama_index.llms.gmicloud.base"):
+        warn_if_reasoning_only(response)
+    assert caplog.text == ""
+
+
 def test_complete_warns_on_reasoning_only(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
