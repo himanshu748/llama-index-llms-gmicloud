@@ -161,6 +161,8 @@ Prices change; check the [GMI Cloud model library](https://docs.gmicloud.ai) bef
 
 Additional `OpenAILike` / `OpenAI` kwargs (`temperature`, `timeout`, `additional_kwargs`, …) are passed through.
 
+To change the token budget for one request, pass `max_tokens` to the call, for example `llm.complete("Summarize this report", max_tokens=4096)`. Later calls still use the instance default. If you set `max_tokens` in `additional_kwargs`, it takes precedence on every request.
+
 ## Development
 
 ```bash
