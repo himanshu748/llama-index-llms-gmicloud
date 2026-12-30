@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from llama_index.core.base.llms.base import BaseLLM
@@ -73,6 +75,51 @@ def test_function_calling_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("GMI_API_KEY", "test-key")
     llm = GMICloud(is_function_calling_model=False)
     assert llm.metadata.is_function_calling_model is False
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_limits"),
+    [
+        ({}, [32, 4096, DEFAULT_MAX_TOKENS]),
+        ({"max_tokens": 512}, [32, 4096, 512]),
+        ({"additional_kwargs": {"max_tokens": 128}}, [128, 128, 128]),
+    ],
+)
+async def test_per_call_max_tokens(config: dict, expected_limits: list[int]) -> None:
+    limits = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        limits.append(body["max_tokens"])
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 1,
+                "model": body["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "pong"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        llm = GMICloud(
+            api_key="test-key",
+            api_base="https://example.invalid/v1",
+            async_http_client=client,
+            **config,
+        )
+        await llm.achat([ChatMessage(role="user", content="ping")], max_tokens=32)
+        await llm.acomplete("ping", max_tokens=4096)
+        await llm.acomplete("ping")
+
+    assert limits == expected_limits
 
 
 def _completion_response(

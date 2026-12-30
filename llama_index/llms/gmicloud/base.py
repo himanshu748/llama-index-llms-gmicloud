@@ -147,6 +147,18 @@ class GMICloud(OpenAILike):
         """Get class name."""
         return "GMICloud"
 
+    def _get_model_kwargs(self, **kwargs: Any) -> dict[str, Any]:
+        model_kwargs = super()._get_model_kwargs(**kwargs)
+        # OpenAI overwrites per-call limits with the instance default. Preserve
+        # its model-specific token field conversions and additional_kwargs priority.
+        if (
+            kwargs.get("max_tokens") is not None
+            and "max_tokens" in model_kwargs
+            and "max_tokens" not in self.additional_kwargs
+        ):
+            model_kwargs["max_tokens"] = kwargs["max_tokens"]
+        return model_kwargs
+
     def complete(
         self, prompt: str, formatted: bool = False, **kwargs: Any
     ) -> CompletionResponse:
